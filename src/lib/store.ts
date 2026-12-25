@@ -276,7 +276,6 @@ export function useApp() {
         })),
       deleteControlEntry: (id: string) =>
         setState((s) => ({ ...s, control: s.control.filter((c) => c.id !== id) })),
-      controlTotal: (box: ControlBox, untilTs = Date.now()): number => 0, // computed in UI via helper below
 
       // ---- Charges ----
       saveCharges: (fixedCharges: FixedCharges) => setState((s) => ({ ...s, fixedCharges })),
@@ -447,13 +446,19 @@ export function useApp() {
         }),
       applyPack: (
         pack: 'cafe' | 'resto' | 'boutique',
-        team: { name: string; shift: Employee['shift'] }[],
+        team: { name: string; shift: Employee['shift']; restDay?: string; salary?: number }[],
         charges: FixedCharges,
       ) =>
         setState((s) => ({
           ...s,
           fixedCharges: charges,
-          employees: team.map((m) => ({ id: uid(), name: m.name, shift: m.shift, restDay: '', salary: 0 })),
+          employees: team.map((m) => ({
+            id: uid(),
+            name: m.name,
+            shift: m.shift,
+            restDay: m.restDay ?? '',
+            salary: m.salary ?? 0,
+          })),
           menuItems: pack === 'boutique' ? s.menuItems : packMenu(pack),
           stock: packStock(pack),
           history: [...s.history, entry('pack', `Pack ${pack} + ${team.length} employes`)],

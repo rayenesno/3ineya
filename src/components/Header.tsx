@@ -58,12 +58,15 @@ export function Header({
         <button
           type="button"
           onClick={handleTap}
-          className="select-none rounded-lg py-1 text-left active:scale-95 transition-transform"
+          className="flex select-none items-center gap-3 rounded-lg py-1 text-left active:scale-95 transition-transform"
         >
-          <span className="text-2xl font-extrabold tracking-tight">
-            3ineya <span className="text-green-400">|</span> عينيّا
+          <img src="/icon.svg" alt="3ineya" className="h-11 w-11 rounded-xl bg-navy-light shadow-sm" />
+          <span>
+            <span className="block text-2xl font-extrabold tracking-tight">
+              3ineya <span className="text-green-400">|</span> عينيّا
+            </span>
+            <span className="block text-xs text-white/70">{t('tagline')}</span>
           </span>
-          <span className="block text-xs text-white/70">{t('tagline')}</span>
         </button>
         <div className="flex items-center gap-2">
           <button

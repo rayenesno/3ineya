@@ -51,6 +51,7 @@ export function CommerceScreen({ t, lang, state, charges, actions }: Props) {
   const [error, setError] = useState('');
 
   const [sal, setSal] = useState(String(charges.salaries || ''));
+  const employeesSalariesSum = state.employees.reduce((a, e) => a + (e.salary || 0), 0);
   const [rent, setRent] = useState(String(charges.rent || ''));
   const [steg, setSteg] = useState(String(charges.steg || ''));
   const [sonede, setSonede] = useState(String(charges.sonede || ''));
@@ -151,9 +152,10 @@ export function CommerceScreen({ t, lang, state, charges, actions }: Props) {
   };
 
   const saveCharges = () => {
+    const sum = state.employees.reduce((a, e) => a + (e.salary || 0), 0);
     actions.saveCharges({
       employees: state.employees.length,
-      salaries: Math.max(0, parseAmount(sal) || 0),
+      salaries: sum > 0 ? sum : Math.max(0, parseAmount(sal) || 0),
       rent: Math.max(0, parseAmount(rent) || 0),
       steg: Math.max(0, parseAmount(steg) || 0),
       sonede: Math.max(0, parseAmount(sonede) || 0),
@@ -517,6 +519,10 @@ export function CommerceScreen({ t, lang, state, charges, actions }: Props) {
                     />
                   </li>
                 ))}
+                <li className="flex items-center justify-between gap-2 border-t-2 border-slate-200 pt-2">
+                  <span className="text-base font-extrabold text-navy">{t('salariesTable')}</span>
+                  <span className="text-lg font-extrabold text-green">{money(employeesSalariesSum, lang)}</span>
+                </li>
               </ul>
             </div>
           )}

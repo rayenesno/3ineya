@@ -19,6 +19,8 @@ function makeState(projects: Project[], lang: Lang): AppState {
     clients: [],
     stock: [],
     menuItems: [],
+    stockLog: [],
+    control: [],
     history: [],
     geminiKey: '',
     dismissed: [],
