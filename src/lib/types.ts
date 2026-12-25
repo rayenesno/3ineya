@@ -1,0 +1,167 @@
+export type Lang = 'fr' | 'ar';
+
+export type MovementKind =
+  | 'sale'
+  | 'purchase'
+  | 'advance'
+  | 'conso'
+  | 'free'
+  | 'kridi'
+  | 'repayment'
+  | 'fixed';
+
+export interface Movement {
+  id: string;
+  kind: MovementKind;
+  amount: number;
+  note: string;
+  ts: number;
+  employeeId?: string;
+  clientId?: string;
+  itemId?: string;
+  itemQty?: number;
+}
+
+export type Shift = 'matin' | 'soir';
+
+export interface Employee {
+  id: string;
+  name: string;
+  shift: Shift;
+  restDay: string;
+  salary: number;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  phone: string;
+}
+
+export interface StockItem {
+  id: string;
+  name: string;
+  unit: string;
+  min: number;
+  local: number;
+  home: number;
+  ordered: number;
+  open: number;
+  portionsPerUnit: number;
+  supplierPhone: string;
+}
+
+export interface MenuItem {
+  id: string;
+  name: string;
+  price: number;
+}
+
+export type StockLogStatus = 'in' | 'out' | 'ordered';
+
+export interface StockLogEntry {
+  id: string;
+  ts: number;
+  item: string;
+  qty: number;
+  status: StockLogStatus;
+}
+
+export type ControlBox =
+  | 'sortie'
+  | 'vitrine'
+  | 'caisseSheet'
+  | 'depense'
+  | 'impayes'
+  | 'offerts'
+  | 'argent';
+
+export interface ControlEntry {
+  id: string;
+  ts: number;
+  box: ControlBox;
+  amount: number;
+  photo?: string;
+}
+
+export interface ProjectStep {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  budget: number;
+  transferred: number;
+  steps: ProjectStep[];
+}
+
+export interface FixedCharges {
+  employees: number;
+  salaries: number;
+  rent: number;
+  steg: number;
+  sonede: number;
+}
+
+export type HistoryAction =
+  | 'sale'
+  | 'purchase'
+  | 'advance'
+  | 'conso'
+  | 'free'
+  | 'kridi'
+  | 'repayment'
+  | 'fixed'
+  | 'photoOk'
+  | 'photoDel'
+  | 'control'
+  | 'stockMove'
+  | 'teamAdd'
+  | 'pack'
+  | 'menuImport'
+  | 'export';
+
+export interface HistoryEntry {
+  id: string;
+  ts: number;
+  action: HistoryAction;
+  details: string;
+}
+
+export type ScanType = 'menu' | 'cashier' | 'invoice' | 'stockscan' | 'sortie' | 'count';
+
+export interface ScanRow {
+  name: string;
+  qty: number;
+  price?: number;
+}
+
+export interface AppState {
+  lang: Lang;
+  trialStart: number;
+  activated: boolean;
+  fixedCharges: FixedCharges;
+  movements: Movement[];
+  employees: Employee[];
+  clients: Client[];
+  stock: StockItem[];
+  menuItems: MenuItem[];
+  stockLog: StockLogEntry[];
+  control: ControlEntry[];
+  projects: Project[];
+  history: HistoryEntry[];
+  geminiKey: string;
+  dismissed: string[];
+}
+
+export interface Totals {
+  sales: number;
+  expenses: number;
+  drawer: number;
+  advances: number;
+  kridi: number;
+  net: number;
+}

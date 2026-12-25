@@ -1,0 +1,311 @@
+import { useMemo, useState } from 'react';
+import { AlertOctagon, Bell, ChevronDown, ChevronUp, Volume2, VolumeX } from 'lucide-react';
+import { Modal, Field, BigButton } from './Modal';
+import type { T } from '@/lib/i18n';
+import type { AppState, Lang, Movement } from '@/lib/types';
+import { money, parseAmount } from '@/lib/format';
+import {
+  currentShift,
+  expectedDrawer,
+  lowStockItems,
+  shiftEmployee,
+  todayMovements,
+  type AppActions,
+} from '@/lib/store';
+import { speakReport, stopSpeaking } from '@/lib/whatsapp';
+
+interface Props {
+  t: T;
+  lang: Lang;
+  state: AppState;
+  actions: AppActions;
+}
+
+type Light = 'green' | 'orange' | 'red';
+
+interface Report {
+  light: Light;
+  expected: number;
+  counted: number;
+  gap: number;
+  shift: 'matin' | 'soir';
+  employee: string;
+  advice: string;
+  lowItems: string[];
+  lines: { time: string; what: string; cash: string }[];
+}
+
+export function ControlScreen({ t, lang, state, actions }: Props) {
+  const [open, setOpen] = useState(false);
+  const [countedStr, setCountedStr] = useState('');
+  const [report, setReport] = useState<Report | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+
+  const runControl = () => {
+    const now = Date.now();
+    const expected = expectedDrawer(state.movements, now);
+    const counted = parseAmount(countedStr);
+    if (!Number.isFinite(counted) || counted < 0) return;
+    const shift = currentShift();
+    const emp = shiftEmployee(state.employees, shift);
+    const gap = Math.round((counted - expected) * 1000) / 1000;
+    const lowItems = lowStockItems(state.stock).map((i) => i.name);
+    let light: Light;
+    if (gap === 0 && lowItems.length === 0) light = 'green';
+    else if (Math.abs(gap) <= 1) light = 'orange';
+    else light = 'red';
+    if (lowItems.length > 0 && light === 'green') light = 'orange';
+
+    const advice =
+      light === 'green'
+        ? t('adviceGreen')
+        : light === 'red'
+          ? t('adviceRed')
+          : Math.abs(gap) > 0
+            ? t('adviceOrangeCash')
+            : t('adviceOrangeStock');
+
+    const kindLabel: Record<Movement['kind'], string> = {
+      sale: t('mSale'),
+      purchase: t('mPurchase'),
+      advance: t('mAdvance'),
+      conso: t('mConso'),
+      free: t('mFree'),
+      kridi: t('mKridi'),
+      repayment: t('mRepayment'),
+    };
+    const lines = todayMovements(state.movements).map((m) => ({
+      time: new Date(m.ts).toLocaleTimeString(lang === 'ar' ? 'ar-TN' : 'fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      what: `${kindLabel[m.kind]}${m.note ? ` · ${m.note}` : ''}`,
+      cash:
+        m.kind === 'sale' || m.kind === 'repayment'
+          ? `+${money(m.amount, lang)}`
+          : m.kind === 'purchase' || m.kind === 'advance'
+            ? `−${money(m.amount, lang)}`
+            : '0 DT',
+    }));
+
+    setReport({ light, expected, counted, gap, shift, employee: emp?.name ?? '', advice, lowItems, lines });
+    actions.logAction('control', `t0 · ${light} · écart ${gap}`);
+  };
+
+  const speak = () => {
+    if (!report) return;
+    const g = (s: string) => (lang === 'ar' ? `${s}.` : `${s}.`);
+    const text = [
+      g(lang === 'ar' ? report.light === 'green' ? t('lightGreen') : report.light === 'orange' ? t('lightOrange') : t('lightRed') : report.light === 'green' ? t('lightGreen') : report.light === 'orange' ? t('lightOrange') : t('lightRed')),
+      g(`${t('expectedCash')}: ${money(report.expected, lang)}`),
+      g(`${t('countedCash')}: ${money(report.counted, lang)}`),
+      g(`${t('gap')}: ${money(report.gap, lang)}`),
+      g(`${t('responsible')}: ${report.employee || t('nobody')}`),
+      g(report.advice),
+    ].join(' ');
+    if (speakReport(text, lang)) setSpeaking(true);
+  };
+
+  const stop = () => {
+    stopSpeaking();
+    setSpeaking(false);
+  };
+
+  const closeSheet = () => {
+    setOpen(false);
+    setCountedStr('');
+    setReport(null);
+    setShowDetails(false);
+    stop();
+  };
+
+  const lightStyle: Record<Light, { bg: string; text: string }> = {
+    green: { bg: 'bg-green', text: 'text-white' },
+    orange: { bg: 'bg-orange', text: 'text-white' },
+    red: { bg: 'bg-red', text: 'text-white' },
+  };
+
+  return (
+    <div className="px-4 pt-4">
+      <button
+        type="button"
+        onClick={() => {
+          setCountedStr('');
+          setReport(null);
+          setShowDetails(false);
+          setOpen(true);
+        }}
+        className="flex min-h-[96px] w-full items-center justify-center gap-3 rounded-3xl bg-navy px-4 text-2xl font-extrabold text-white shadow-lg active:scale-[0.98] transition-transform"
+      >
+        <AlertOctagon className="h-9 w-9 text-orange" />
+        {t('controlExpress')}
+      </button>
+
+      <Modal open={open} title={t('controlTitle')} onClose={closeSheet}>
+        {!report ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-navy/5 px-4 py-3 text-base font-bold text-navy">
+              {t('drawer')}: {money(expectedDrawer(state.movements, Date.now()), lang)}
+            </div>
+            <Field label={t('countedCash')} value={countedStr} onChange={setCountedStr} type="number" placeholder="0.000" />
+            <BigButton label={t('runControl')} variant="primary" onClick={runControl} />
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* 1. Big light */}
+            <div
+              className={`flex flex-col items-center justify-center gap-2 rounded-3xl py-8 text-center ${lightStyle[report.light].bg} ${lightStyle[report.light].text}`}
+            >
+              <div className="h-16 w-16 rounded-full bg-white/30 shadow-inner" />
+              <div className="text-3xl font-extrabold">
+                {report.light === 'green'
+                  ? t('lightGreen')
+                  : report.light === 'orange'
+                    ? t('lightOrange')
+                    : t('lightRed')}
+              </div>
+            </div>
+
+            {/* 2. Numbers, shift, employee, advice, voice */}
+            <div className="rounded-3xl bg-slate-50 p-4 text-navy">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <div className="text-xs font-bold text-slate-500">{t('expectedCash')}</div>
+                  <div className="text-lg font-extrabold">{money(report.expected, lang)}</div>
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-500">{t('countedCash')}</div>
+                  <div className="text-lg font-extrabold">{money(report.counted, lang)}</div>
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-500">{t('gap')}</div>
+                  <div
+                    className={`text-lg font-extrabold ${report.gap === 0 ? 'text-green' : report.gap < 0 ? 'text-red' : 'text-orange'}`}
+                  >
+                    {money(report.gap, lang)}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 text-center text-base font-bold text-slate-600">
+                {report.shift === 'matin' ? t('slotMatin') : t('slotSoir')} · {t('responsible')}: {report.employee || t('nobody')}
+              </div>
+              <div className="mt-3 rounded-2xl bg-white p-3 text-center text-base font-bold text-navy">
+                💡 {report.advice}
+              </div>
+              {report.lowItems.length > 0 && (
+                <div className="mt-3 rounded-2xl bg-orange/10 p-3 text-center text-base font-bold text-orange">
+                  {t('stockAlerts')}: {report.lowItems.join(', ')}
+                </div>
+              )}
+              <div className="mt-3">
+                {speaking ? (
+                  <BigButton
+                    label={t('stopListening')}
+                    variant="ghost"
+                    onClick={stop}
+                  />
+                ) : (
+                  <BigButton
+                    label={t('listenReport')}
+                    variant="primary"
+                    onClick={speak}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* 3. Collapsible details */}
+            <button
+              type="button"
+              onClick={() => setShowDetails((v) => !v)}
+              className="flex min-h-[56px] w-full items-center justify-between rounded-2xl bg-slate-100 px-4 text-base font-extrabold text-navy"
+            >
+              {showDetails ? t('hideDetails') : t('seeDetails')}
+              {showDetails ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+            </button>
+            {showDetails && (
+              <div className="overflow-hidden rounded-2xl border border-slate-200">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-slate-100 text-navy">
+                      <th className="p-2 text-start font-extrabold">{t('colTime')}</th>
+                      <th className="p-2 text-start font-extrabold">{t('colWhat')}</th>
+                      <th className="p-2 text-end font-extrabold">{t('colCash')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.lines.map((l, idx) => (
+                      <tr key={idx} className="border-t border-slate-100">
+                        <td className="p-2 font-bold text-slate-500">{l.time}</td>
+                        <td className="p-2 font-bold text-navy">{l.what}</td>
+                        <td className="p-2 text-end font-extrabold text-navy">{l.cash}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <BigButton label={t('close')} variant="green" onClick={closeSheet} />
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+export function ReminderBanner({
+  t,
+  lang,
+  dismissed,
+  onDismiss,
+}: {
+  t: T;
+  lang: Lang;
+  dismissed: string[];
+  onDismiss: (key: string) => void;
+}) {
+  const [testOpen, setTestOpen] = useState(false);
+  const now = new Date();
+  const hh = now.getHours() + now.getMinutes() / 60;
+
+  const active = useMemo(() => {
+    if (hh >= 14.5 && hh < 15.5 && !dismissed.includes('midi')) return 'midi';
+    if (hh >= 22.5 && !dismissed.includes('soir')) return 'soir';
+    return null;
+  }, [hh, dismissed]);
+
+  const shown = active ?? (testOpen ? 'midi' : null);
+  const message = shown === 'soir' ? t('reminderSoir') : t('reminderMidi');
+
+  return (
+    <>
+      <div className="space-y-2 px-4 pt-4">
+        {shown && (
+          <div className="flex items-center gap-3 rounded-3xl bg-orange px-4 py-4 text-white shadow-md">
+            <Bell className="h-8 w-8 shrink-0" />
+            <p className="flex-1 text-base font-extrabold leading-snug">{message}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setTestOpen(false);
+                if (active) onDismiss(active);
+              }}
+              className="min-h-[52px] shrink-0 rounded-xl bg-white/20 px-3 text-sm font-extrabold"
+            >
+              {t('gotIt')}
+            </button>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setTestOpen(true)}
+          className="w-full rounded-2xl border-2 border-dashed border-slate-300 bg-white py-3 text-base font-bold text-slate-500"
+        >
+          {t('testReminder')}
+        </button>
+      </div>
+      <span className="hidden">{lang === 'ar' ? 'ع' : 'f'}</span>
+    </>
+  );
+}
