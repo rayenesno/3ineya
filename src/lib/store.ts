@@ -17,7 +17,7 @@ import type {
   StockLogStatus,
   Totals,
 } from './types';
-import { TRIAL_MS, MASTER_CODE, HISTORY_LIMIT } from './constants';
+import { TRIAL_MS, MASTER_CODE, HISTORY_LIMIT, DEFAULT_GEMINI_KEY } from './constants';
 
 const STORAGE_KEY = '3ineya_state_v3';
 
@@ -40,7 +40,7 @@ function defaultState(): AppState {
     control: [],
     projects: [],
     history: [],
-    geminiKey: '',
+    geminiKey: DEFAULT_GEMINI_KEY,
     dismissed: [],
   };
 }
