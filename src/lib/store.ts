@@ -6,6 +6,7 @@ import type {
   ControlEntry,
   Employee,
   FixedCharges,
+  FridgeItem,
   HistoryAction,
   HistoryEntry,
   Lang,
@@ -38,6 +39,9 @@ function defaultState(): AppState {
     menuItems: [],
     stockLog: [],
     control: [],
+    fridgeRefs: [],
+    fridgePhotos: [],
+    fridgeResults: [],
     projects: [],
     history: [],
     geminiKey: DEFAULT_GEMINI_KEY,
@@ -263,10 +267,10 @@ export function useApp() {
         setState((s) => ({ ...s, stockLog: s.stockLog.filter((l) => l.id !== id) })),
 
       // ---- Control express (t0) ----
-      addControlEntry: (box: ControlBox, amount: number, photo?: string) =>
+      addControlEntry: (box: ControlBox, amount: number, photo?: string, label?: string, qty?: number) =>
         setState((s) => ({
           ...s,
-          control: [{ id: uid(), ts: Date.now(), box, amount, photo }, ...s.control],
+          control: [{ id: uid(), ts: Date.now(), box, amount, photo, label, qty }, ...s.control],
           history: [...s.history, entry('control', `${box} · ${amount.toFixed(3)}`)],
         })),
       updateControlEntry: (id: string, patch: Partial<ControlEntry>) =>
@@ -276,6 +280,32 @@ export function useApp() {
         })),
       deleteControlEntry: (id: string) =>
         setState((s) => ({ ...s, control: s.control.filter((c) => c.id !== id) })),
+
+      // ---- Contrôle Frigo ----
+      addFridgeRef: (name: string, photo: string) =>
+        setState((s) => ({
+          ...s,
+          fridgeRefs: [
+            ...s.fridgeRefs,
+            { id: uid(), name, photo, qty: 0, price: 0 } as FridgeItem,
+          ],
+        })),
+      updateFridgeRef: (id: string, patch: Partial<FridgeItem>) =>
+        setState((s) => ({
+          ...s,
+          fridgeRefs: s.fridgeRefs.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+        })),
+      deleteFridgeRef: (id: string) =>
+        setState((s) => ({ ...s, fridgeRefs: s.fridgeRefs.filter((r) => r.id !== id) })),
+      addFridgePhotos: (photos: string[]) =>
+        setState((s) => ({ ...s, fridgePhotos: [...s.fridgePhotos, ...photos] })),
+      deleteFridgePhoto: (index: number) =>
+        setState((s) => ({
+          ...s,
+          fridgePhotos: s.fridgePhotos.filter((_, i) => i !== index),
+        })),
+      setFridgeResults: (results: FridgeItem[]) =>
+        setState((s) => ({ ...s, fridgeResults: results })),
 
       // ---- Charges ----
       saveCharges: (fixedCharges: FixedCharges) => setState((s) => ({ ...s, fixedCharges })),

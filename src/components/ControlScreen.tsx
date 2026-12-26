@@ -1,5 +1,17 @@
-import { useMemo, useState } from 'react';
-import { AlertOctagon, Bell, ChevronDown, ChevronUp, Pencil, Plus, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  AlertOctagon,
+  Bell,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  Plus,
+  Keyboard,
+  Trash2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { Modal, Field, BigButton } from './Modal';
 import type { T } from '@/lib/i18n';
 import type { AppState, ControlBox, Lang, Movement } from '@/lib/types';
@@ -8,11 +20,8 @@ import {
   currentShift,
   dayMovements,
   expectedDrawer,
-  fixedDaily,
   lowStockItems,
-  realDayCash,
   shiftEmployee,
-  totalsFor,
   type AppActions,
 } from '@/lib/store';
 import { CONTROL_BOXES, controlBoxLabel } from '@/lib/tables';
@@ -39,21 +48,39 @@ interface Report {
   lines: { time: string; what: string; cash: string }[];
 }
 
+interface BoxSheet {
+  box: ControlBox;
+  editId?: string;
+  photo?: string;
+}
+
 function sameDay(ts: number, ref = new Date()): boolean {
   const d = new Date(ts);
   return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
 }
 
+// Boxes entered as product lines (Product / Qty / Unit price)
+const LINE_BOXES: ControlBox[] = ['sortie', 'vitrine', 'caisseSheet', 'impayes', 'offerts'];
+// Boxes entered as direct amounts (DT + optional label)
+const AMOUNT_BOXES: ControlBox[] = ['depense', 'argent'];
+
 export function ControlScreen({ t, lang, state, actions }: Props) {
-  const [open, setOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
   const [countedStr, setCountedStr] = useState('');
   const [report, setReport] = useState<Report | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [speaking, setSpeaking] = useState(false);
 
   // Box entry sheet
-  const [boxSheet, setBoxSheet] = useState<{ box: ControlBox; editId?: string } | null>(null);
+  const [boxSheet, setBoxSheet] = useState<BoxSheet | null>(null);
+  const [mode, setMode] = useState<'choice' | 'photo' | 'manual'>('choice');
   const [boxAmount, setBoxAmount] = useState('');
+  const [boxLabel, setBoxLabel] = useState('');
+  const [boxItem, setBoxItem] = useState('');
+  const [boxQty, setBoxQty] = useState('1');
+  const [boxPrice, setBoxPrice] = useState('');
+  const [pendingPhoto, setPendingPhoto] = useState<string | null>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
 
   const todayControl = useMemo(() => state.control.filter((c) => sameDay(c.ts)), [state.control]);
 
@@ -64,23 +91,75 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
     return totals;
   }, [todayControl]);
 
-  const fd = fixedDaily(state.fixedCharges);
-  const totals = useMemo(() => totalsFor(state.movements, fd), [state.movements, fd]);
-  const calculatedCash = useMemo(() => realDayCash(state.movements), [state.movements]);
+  // ---- Rapport de contrôle : formule corrigée ----
+  // Stock utilisé = sortie en œuvre − vitrine
+  const stockUsed = Math.max(0, boxTotals.sortie - boxTotals.vitrine);
+  // À trouver réellement dans la caisse :
+  // (Feuille de caisse ou Stock utilisé) − (Dépense + Impayés + Offerts)
+  const expectedReal =
+    (boxTotals.caisseSheet > 0 ? boxTotals.caisseSheet : stockUsed) -
+    (boxTotals.depense + boxTotals.impayes + boxTotals.offerts);
+  // Différence = argent réel noté en caisse − attendu
   const notedCash = boxTotals.argent;
-  const diff = Math.round((calculatedCash - notedCash) * 1000) / 1000;
-
+  const diff = Math.round((notedCash - expectedReal) * 1000) / 1000;
+  const hasAnyEntry = todayControl.length > 0;
   const missing = CONTROL_BOXES.filter((b) => todayControl.every((c) => c.box !== b));
-  const profitable = totals.net >= 0;
+  // Voyant : ROUGE obligatoire si argent manquant (diff < -1)
+  const cashMissing = hasAnyEntry && notedCash > 0 && diff < -1;
+  const profitable = hasAnyEntry && !cashMissing && diff >= -1;
+
+  const openBoxSheet = (box: ControlBox, editId?: string, entryPhoto?: string) => {
+    setBoxSheet({ box, editId, photo: entryPhoto });
+    setMode('choice');
+    setBoxAmount('');
+    setBoxLabel('');
+    setBoxItem('');
+    setBoxQty('1');
+    setBoxPrice('');
+    setPendingPhoto(entryPhoto ?? null);
+  };
 
   const submitBoxEntry = () => {
     if (!boxSheet) return;
     const v = parseAmount(boxAmount);
     if (!Number.isFinite(v) || v < 0) return;
-    if (boxSheet.editId) actions.updateControlEntry(boxSheet.editId, { amount: v });
-    else actions.addControlEntry(boxSheet.box, v);
+    if (boxSheet.editId) {
+      actions.updateControlEntry(boxSheet.editId, { amount: v, label: boxLabel.trim() || undefined });
+    } else {
+      actions.addControlEntry(boxSheet.box, v, pendingPhoto ?? undefined, boxLabel.trim() || undefined);
+    }
     setBoxSheet(null);
-    setBoxAmount('');
+  };
+
+  const submitLineEntry = () => {
+    if (!boxSheet) return;
+    const q = parseAmount(boxQty) || 0;
+    const p = parseAmount(boxPrice) || 0;
+    const total = Math.round(q * p * 1000) / 1000;
+    if (total <= 0 && boxSheet.box !== 'offerts') return;
+    if (boxSheet.editId) {
+      actions.updateControlEntry(boxSheet.editId, {
+        amount: total,
+        label: boxItem.trim(),
+        qty: q,
+      });
+    } else {
+      actions.addControlEntry(boxSheet.box, total, pendingPhoto ?? undefined, boxItem.trim() || undefined, q);
+    }
+    setBoxSheet(null);
+  };
+
+  const pickPhoto = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    const url: string = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('read error'));
+      reader.readAsDataURL(file);
+    });
+    setPendingPhoto(url);
+    if (mode === 'choice') setMode('photo');
   };
 
   const runControl = () => {
@@ -157,11 +236,11 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
   };
 
   const closeSheet = () => {
-    setOpen(false);
     setCountedStr('');
     setReport(null);
     setShowDetails(false);
     stop();
+    setBlockOpen(false);
   };
 
   const lightStyle: Record<Light, { bg: string; text: string }> = {
@@ -171,6 +250,8 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
   };
 
   const entryRows = (box: ControlBox) => todayControl.filter((c) => c.box === box);
+
+  const isAmountBox = (box: ControlBox) => AMOUNT_BOXES.includes(box);
 
   const boxCard = (boxes: ControlBox[], heading?: string) => {
     const rows = boxes.flatMap(entryRows);
@@ -184,34 +265,33 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
           </span>
         </div>
         {heading && boxes.length > 1 && (
-          <div className="mt-1 flex gap-3 text-sm font-bold text-slate-500">
-            <span>
-              {controlBoxLabel(boxes[0], t)} : <span className="text-navy">{money(boxTotals[boxes[0]], lang)}</span>
-            </span>
-            <span>
-              {controlBoxLabel(boxes[1], t)} : <span className="text-navy">{money(boxTotals[boxes[1]], lang)}</span>
-            </span>
+          <div className="mt-1 flex flex-wrap gap-3 text-sm font-bold text-slate-500">
+            {boxes.map((b) => (
+              <span key={b}>
+                {controlBoxLabel(b, t)} : <span className="text-navy">{money(boxTotals[b], lang)}</span>
+              </span>
+            ))}
           </div>
         )}
         {rows.length > 0 && (
           <ul className="mt-2 space-y-1.5">
             {rows.map((c) => (
               <li key={c.id} className="flex items-center justify-between gap-2 rounded-2xl bg-slate-50 px-3 py-2">
-                <span className="text-sm font-semibold text-slate-500">
+                <span className="min-w-0 truncate text-sm font-semibold text-slate-500">
+                  {c.label
+                    ? `${c.label}${c.qty ? ` ×${c.qty}` : ''} · `
+                    : ''}
                   {new Date(c.ts).toLocaleTimeString(lang === 'ar' ? 'ar-TN' : 'fr-FR', {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}
                 </span>
-                <span className="flex-1 text-end text-base font-extrabold text-navy">{money(c.amount, lang)}</span>
+                <span className="shrink-0 text-base font-extrabold text-navy">{money(c.amount, lang)}</span>
                 <button
                   type="button"
                   aria-label={t('edit')}
-                  onClick={() => {
-                    setBoxAmount(String(c.amount));
-                    setBoxSheet({ box: c.box, editId: c.id });
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-navy"
+                  onClick={() => openBoxSheet(c.box, c.id, c.photo)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-navy"
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
@@ -219,7 +299,7 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
                   type="button"
                   aria-label={t('delete')}
                   onClick={() => actions.deleteControlEntry(c.id)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-red-50 text-red"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-50 text-red"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -229,112 +309,220 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
         )}
         <button
           type="button"
-          onClick={() => {
-            setBoxAmount('');
-            setBoxSheet({ box: boxes[0] });
-          }}
-          className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-navy/25 bg-white text-base font-extrabold text-navy active:bg-slate-50"
+          onClick={() => openBoxSheet(boxes[0])}
+          className="mt-2 flex min-h-[48px] w-full items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-navy/25 bg-white text-base font-extrabold text-navy active:bg-slate-50"
         >
           <Plus className="h-5 w-5" />
-          {t('addStep')}
+          {t('addEntry')}
         </button>
       </div>
     );
   };
 
-  return (
-    <div className="px-4 pt-4">
-      <button
-        type="button"
-        onClick={() => {
-          setCountedStr('');
-          setReport(null);
-          setShowDetails(false);
-          setOpen(true);
-        }}
-        className="flex min-h-[96px] w-full items-center justify-center gap-3 rounded-3xl bg-navy px-4 text-2xl font-extrabold text-white shadow-lg active:scale-[0.98] transition-transform"
-      >
-        <AlertOctagon className="h-9 w-9 text-orange" />
-        {t('controlExpress')}
-      </button>
+  const boxForm = () => {
+    if (!boxSheet) return null;
+    const box = boxSheet.box;
+    const isAmount = isAmountBox(box);
+    const lineTotal = Math.round((parseAmount(boxQty) || 0) * (parseAmount(boxPrice) || 0) * 1000) / 1000;
 
-      {/* Les 6 boîtes du contrôle t0 */}
-      <h3 className="mt-5 text-lg font-extrabold text-navy">{t('controlBoxTitle')}</h3>
-      <div className="mt-2 space-y-3">
-        {boxCard(['sortie', 'vitrine'], `${controlBoxLabel('sortie', t)} + ${controlBoxLabel('vitrine', t)}`)}
-        {boxCard(['caisseSheet'])}
-        {boxCard(['depense'])}
-        {boxCard(['impayes'])}
-        {boxCard(['offerts'])}
-        {boxCard(['argent'])}
-      </div>
-
-      {/* Rapport de contrôle — ne bloque jamais si une info manque */}
-      <h3 className="mt-5 text-lg font-extrabold text-navy">{t('reportTitle')}</h3>
-      <div className="mt-2 space-y-3">
-        {missing.length > 0 ? (
-          <div className="rounded-2xl bg-amber-50 px-4 py-3 text-sm font-bold text-orange">
-            {t('missingInfo')} {missing.map((b) => controlBoxLabel(b, t)).join(', ')}
-          </div>
-        ) : (
-          <div className="rounded-2xl bg-green/10 px-4 py-3 text-sm font-bold text-green">{t('nothingMissing')}</div>
-        )}
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-2xl bg-slate-50 p-3 text-center">
-            <div className="text-xs font-bold text-slate-500">{t('realCashExpected')}</div>
-            <div className="mt-1 text-xl font-extrabold text-navy">{money(calculatedCash, lang)}</div>
-          </div>
-          <div className="rounded-2xl bg-slate-50 p-3 text-center">
-            <div className="text-xs font-bold text-slate-500">{t('boxArgent')}</div>
-            <div className="mt-1 text-xl font-extrabold text-navy">{money(notedCash, lang)}</div>
-          </div>
-        </div>
-        <div className="rounded-2xl bg-white p-3 text-center shadow-sm ring-1 ring-slate-100">
-          <div className="text-xs font-bold text-slate-500">{t('diffCalculatedNoted')}</div>
-          <div
-            className={`mt-1 text-2xl font-extrabold ${diff === 0 ? 'text-green' : diff > 0 ? 'text-orange' : 'text-red'}`}
-          >
-            {money(diff, lang)}
-          </div>
-        </div>
-
-        {/* Rentabilité du jour : voyant VERT ou ROUGE + conseil */}
-        <div
-          className={`flex flex-col items-center gap-1 rounded-3xl py-6 text-center ${
-            profitable ? 'bg-green text-white' : 'bg-red text-white'
-          }`}
-        >
-          <div className={`h-10 w-10 rounded-full ${profitable ? 'bg-white/40' : 'bg-white/30'} shadow-inner`} />
-          <div className="text-xs font-bold uppercase tracking-wide opacity-90">{t('profitableMsg')}</div>
-          <div className="text-2xl font-extrabold">{profitable ? t('lightGreen') : t('lightRed')}</div>
-          <div className="mt-1 text-base font-bold">
-            {t('realDayCash')} : {money(totals.net, lang)}
-          </div>
-          <p className="mt-1 px-3 text-sm font-semibold leading-snug">
-            {profitable ? t('adviceGood') : t('adviceCut')}
-          </p>
-        </div>
-      </div>
-
-      {/* Box entry modal */}
+    return (
       <Modal
         open={!!boxSheet}
-        title={boxSheet ? controlBoxLabel(boxSheet.box, t) : ''}
+        title={controlBoxLabel(box, t)}
         onClose={() => setBoxSheet(null)}
       >
-        <div className="space-y-4">
-          <Field
-            label={t('amount')}
-            value={boxAmount}
-            onChange={setBoxAmount}
-            type="number"
-            placeholder="0.000"
-          />
-          <BigButton label={t('save')} variant="green" onClick={submitBoxEntry} />
-        </div>
-      </Modal>
+        {mode === 'choice' && !boxSheet.editId && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => photoInput.current?.click()}
+              className="flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl bg-navy px-4 text-lg font-extrabold text-white active:bg-navy/85"
+            >
+              <Camera className="h-7 w-7" />
+              {t('takePhotoChoice')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('manual')}
+              className="flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-navy/25 bg-white px-4 text-lg font-extrabold text-navy active:bg-slate-50"
+            >
+              <Keyboard className="h-7 w-7" />
+              {t('manualEntry')}
+            </button>
+          </div>
+        )}
 
+        {mode === 'photo' && (
+          <div className="space-y-4">
+            {pendingPhoto ? (
+              <div className="space-y-3 text-center">
+                <img src={pendingPhoto} alt="" className="mx-auto h-40 w-40 rounded-2xl object-cover" />
+                <p className="text-sm font-bold text-slate-500">{t('photoSaved')}</p>
+              </div>
+            ) : (
+              <p className="rounded-2xl bg-amber-50 px-4 py-3 text-center text-base font-bold text-orange">
+                {t('takePhotoChoice')}
+              </p>
+            )}
+            {isAmount ? (
+              <div className="space-y-3">
+                <Field label={t('amount')} value={boxAmount} onChange={setBoxAmount} type="number" placeholder="0.000" />
+                <Field label={t('optionalLabel')} value={boxLabel} onChange={setBoxLabel} />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <Field label={t('productArticle')} value={boxItem} onChange={setBoxItem} />
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label={t('qty')} value={boxQty} onChange={setBoxQty} type="number" />
+                  <Field label={t('unitPrice')} value={boxPrice} onChange={setBoxPrice} type="number" />
+                </div>
+                <div className="rounded-2xl bg-navy/5 px-4 py-3 text-center text-lg font-extrabold text-navy">
+                  {t('totalAuto')} : {money(lineTotal, lang)}
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <BigButton label={t('cancel')} variant="ghost" onClick={() => setBoxSheet(null)} />
+              {isAmount ? (
+                <BigButton label={t('save')} variant="green" onClick={submitBoxEntry} />
+              ) : (
+                <BigButton label={t('save')} variant="green" onClick={submitLineEntry} />
+              )}
+            </div>
+          </div>
+        )}
+
+        {mode === 'manual' && (
+          <div className="space-y-4">
+            {isAmount ? (
+              <div className="space-y-3">
+                <Field label={t('amount')} value={boxAmount} onChange={setBoxAmount} type="number" placeholder="0.000" />
+                <Field label={t('optionalLabel')} value={boxLabel} onChange={setBoxLabel} />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <Field label={t('productArticle')} value={boxItem} onChange={setBoxItem} />
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label={t('qty')} value={boxQty} onChange={setBoxQty} type="number" />
+                  <Field label={t('unitPrice')} value={boxPrice} onChange={setBoxPrice} type="number" />
+                </div>
+                <div className="rounded-2xl bg-navy/5 px-4 py-3 text-center text-lg font-extrabold text-navy">
+                  {t('totalAuto')} : {money(lineTotal, lang)}
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <BigButton label={t('cancel')} variant="ghost" onClick={() => setBoxSheet(null)} />
+              {isAmount ? (
+                <BigButton label={t('save')} variant="green" onClick={submitBoxEntry} />
+              ) : (
+                <BigButton label={t('save')} variant="green" onClick={submitLineEntry} />
+              )}
+            </div>
+          </div>
+        )}
+
+        <input
+          ref={photoInput}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => {
+            void pickPhoto(e.target.files);
+            e.target.value = '';
+          }}
+        />
+      </Modal>
+    );
+  };
+
+  return (
+    <div className="px-4 pt-4">
+      {/* Bloc dédié, repliable */}
+      <button
+        type="button"
+        onClick={() => setBlockOpen((v) => !v)}
+        className="flex min-h-[96px] w-full items-center justify-between gap-3 rounded-3xl bg-navy px-5 text-2xl font-extrabold text-white shadow-lg active:scale-[0.98] transition-transform"
+      >
+        <span className="flex items-center gap-3">
+          <AlertOctagon className="h-9 w-9 text-orange" />
+          {t('controlExpress')}
+        </span>
+        {blockOpen ? <ChevronUp className="h-8 w-8" /> : <ChevronDown className="h-8 w-8" />}
+      </button>
+
+      {blockOpen && (
+        <div className="mt-3 space-y-3 rounded-3xl bg-slate-100/70 p-3">
+          <h3 className="px-2 text-lg font-extrabold text-navy">{t('controlBoxTitle')}</h3>
+          {boxCard(['sortie', 'vitrine'], `${controlBoxLabel('sortie', t)} + ${controlBoxLabel('vitrine', t)}`)}
+          {boxCard(['caisseSheet'])}
+          {boxCard(['depense'])}
+          {boxCard(['impayes'])}
+          {boxCard(['offerts'])}
+          {boxCard(['argent'])}
+
+          {/* Rapport de contrôle — formule corrigée */}
+          <h3 className="px-2 pt-2 text-lg font-extrabold text-navy">{t('reportTitle')}</h3>
+          <div className="space-y-3">
+            {missing.length > 0 ? (
+              <div className="rounded-2xl bg-amber-50 px-4 py-3 text-sm font-bold text-orange">
+                {t('missingInfo')} {missing.map((b) => controlBoxLabel(b, t)).join(', ')}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-green/10 px-4 py-3 text-sm font-bold text-green">{t('nothingMissing')}</div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-white p-3 text-center shadow-sm">
+                <div className="text-xs font-bold text-slate-500">{t('expectedRealCash')}</div>
+                <div className="mt-1 text-xl font-extrabold text-navy">{money(expectedReal, lang)}</div>
+                <div className="mt-1 text-xs font-semibold text-slate-400">
+                  {boxTotals.caisseSheet > 0
+                    ? `${t('boxCaisseSheet')} − (${t('boxDepense')} + ${t('boxImpayes')} + ${t('boxOfferts')})`
+                    : `${t('boxSortie')} − ${t('boxVitrine')} − (${t('boxDepense')} + ${t('boxImpayes')} + ${t('boxOfferts')})`}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-white p-3 text-center shadow-sm">
+                <div className="text-xs font-bold text-slate-500">{t('boxArgent')}</div>
+                <div className="mt-1 text-xl font-extrabold text-navy">{money(notedCash, lang)}</div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white p-3 text-center shadow-sm ring-1 ring-slate-100">
+              <div className="text-xs font-bold text-slate-500">{t('diffCalculatedNoted')}</div>
+              <div
+                className={`mt-1 text-2xl font-extrabold ${diff === 0 ? 'text-green' : diff > 0 ? 'text-orange' : 'text-red'}`}
+              >
+                {money(diff, lang)}
+              </div>
+            </div>
+
+            {/* Voyant : ROUGE si manque en caisse, sinon VERT */}
+            <div
+              className={`flex flex-col items-center gap-1 rounded-3xl py-6 text-center ${
+                profitable ? 'bg-green text-white' : 'bg-red text-white'
+              }`}
+            >
+              <div className={`h-10 w-10 rounded-full shadow-inner ${profitable ? 'bg-white/40' : 'bg-white/30'}`} />
+              <div className="text-xs font-bold uppercase tracking-wide opacity-90">{t('profitableMsg')}</div>
+              <div className="text-2xl font-extrabold">{profitable ? t('lightGreen') : t('anomalyCash')}</div>
+              {cashMissing && (
+                <div className="mt-1 rounded-2xl bg-white/20 px-4 py-2 text-lg font-extrabold">
+                  {t('gap')} : {money(Math.abs(diff), lang)}
+                </div>
+              )}
+              <p className="mt-1 px-3 text-sm font-semibold leading-snug">
+                {profitable ? t('adviceGood') : t('adviceMissing')}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {boxForm()}
+
+      {/* Contrôle détaillé (modal existant) */}
       <Modal open={open} title={t('controlTitle')} onClose={closeSheet}>
         {!report ? (
           <div className="space-y-4">
@@ -346,7 +534,6 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
           </div>
         ) : (
           <div className="space-y-4">
-            {/* 1. Big light */}
             <div
               className={`flex flex-col items-center justify-center gap-2 rounded-3xl py-8 text-center ${lightStyle[report.light].bg} ${lightStyle[report.light].text}`}
             >
@@ -359,8 +546,6 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
                     : t('lightRed')}
               </div>
             </div>
-
-            {/* 2. Numbers, shift, employee, advice, voice */}
             <div className="rounded-3xl bg-slate-50 p-4 text-navy">
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div>
@@ -399,8 +584,6 @@ export function ControlScreen({ t, lang, state, actions }: Props) {
                 )}
               </div>
             </div>
-
-            {/* 3. Collapsible details */}
             <button
               type="button"
               onClick={() => setShowDetails((v) => !v)}

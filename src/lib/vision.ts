@@ -119,3 +119,64 @@ const PROMPTS: Record<ScanType, string> = {
     'Lis cette photo de produits sortis pour utilisation aujourd’hui. Liste chaque produit et sa quantité. Réponds en JSON.',
   count: 'Compte les articles visibles sur cette photo. Liste chaque article et sa quantité. Réponds en JSON.',
 };
+
+// Frigo : compte uniquement les articles modèles fournis en référence, ignore tout le reste.
+export async function analyzeFridge(
+  refNames: string[],
+  refPhotos: string[],
+  fridgePhotos: string[],
+  savedKey: string,
+): Promise<ScanRow[]> {
+  const apiKey = effectiveKey(savedKey);
+  if (!apiKey || refNames.length === 0 || fridgePhotos.length === 0) return [];
+
+  const list = refNames.map((n, i) => `${i + 1}. ${n}`).join('\n');
+  const prompt = [
+    'Tu es un compteur d’articles dans un frigo/vitrine de commerce.',
+    'Voici la liste EXACTE des articles modèles à compter (fournis en photos de référence) :',
+    list,
+    'Compte UNIQUEMENT ces articles dans les photos du frigo. IGNORE strictement tout autre objet (sacs, sachets, produits non demandés, autres marques).',
+    'Pour chaque article de la liste, donne le nombre total trouvé sur toutes les photos.',
+    'Ne rajoute AUCUN article qui n’est pas dans la liste. Réponds en JSON (tableau, un objet par article de la liste, qty = nombre total).',
+  ].join('\n');
+
+  const parts: unknown[] = [{ text: prompt }];
+  for (const p of refPhotos) {
+    parts.push({ inline_data: { mime_type: 'image/jpeg', data: p.split(',')[1] ?? '' } });
+  }
+  for (const p of fridgePhotos) {
+    parts.push({ inline_data: { mime_type: 'image/jpeg', data: p.split(',')[1] ?? '' } });
+  }
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                name: { type: 'STRING' },
+                qty: { type: 'NUMBER' },
+              },
+              required: ['name', 'qty'],
+            },
+          },
+        },
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`Gemini ${res.status}`);
+  const json = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+  };
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '[]';
+  return JSON.parse(text) as ScanRow[];
+}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Rocket, ScanLine } from 'lucide-react';
+import { Camera, Rocket, ScanLine, Snowflake } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { BottomNav, type Tab } from '@/components/BottomNav';
 import { CommerceScreen } from '@/components/CommerceScreen';
@@ -9,6 +9,7 @@ import { ControlScreen, ReminderBanner } from '@/components/ControlScreen';
 import { HistoryScreen } from '@/components/HistoryScreen';
 import { ScanScreen } from '@/components/ScanScreen';
 import { ExpressScreen } from '@/components/ExpressScreen';
+import { FridgeControlScreen } from '@/components/FridgeControlScreen';
 import { SettingsScreen } from '@/components/SettingsScreen';
 import { LockScreen, SecretMenu } from '@/components/LockScreen';
 import { makeT } from '@/lib/i18n';
@@ -23,6 +24,7 @@ export default function App() {
   const [forceLock, setForceLock] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [expressOpen, setExpressOpen] = useState(false);
+  const [fridgeOpen, setFridgeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const t = useMemo(() => makeT(state.lang), [state.lang]);
   const autoExported = useRef(false);
@@ -94,6 +96,14 @@ export default function App() {
                 <Rocket className="h-6 w-6" />
                 {t('expressStart')}
               </button>
+              <button
+                type="button"
+                onClick={() => setFridgeOpen(true)}
+                className="flex min-h-[72px] w-full items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-navy/30 bg-white px-4 text-lg font-extrabold text-navy active:bg-slate-50"
+              >
+                <Snowflake className="h-6 w-6" />
+                {t('fridgeControl')}
+              </button>
             </div>
             <ReminderBanner
               t={t}
@@ -120,6 +130,16 @@ export default function App() {
               </button>
             </div>
             <StockScreen t={t} lang={state.lang} state={state} actions={actions} />
+            <div className="px-4 pt-4">
+              <button
+                type="button"
+                onClick={() => setFridgeOpen(true)}
+                className="flex min-h-[72px] w-full items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-navy/30 bg-white px-4 text-lg font-extrabold text-navy active:bg-slate-50"
+              >
+                <Snowflake className="h-6 w-6" />
+                {t('fridgeControl')}
+              </button>
+            </div>
           </>
         )}
         {tab === 'projects' && (
@@ -151,6 +171,14 @@ export default function App() {
         lang={state.lang}
         open={expressOpen}
         onClose={() => setExpressOpen(false)}
+        actions={actions}
+      />
+      <FridgeControlScreen
+        t={t}
+        lang={state.lang}
+        open={fridgeOpen}
+        onClose={() => setFridgeOpen(false)}
+        state={state}
         actions={actions}
       />
       <SettingsScreen

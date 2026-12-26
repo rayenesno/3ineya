@@ -81,6 +81,8 @@ export interface ControlEntry {
   ts: number;
   box: ControlBox;
   amount: number;
+  label?: string;
+  qty?: number;
   photo?: string;
 }
 
@@ -139,6 +141,14 @@ export interface ScanRow {
   price?: number;
 }
 
+export interface FridgeItem {
+  id: string;
+  name: string;
+  photo?: string;
+  qty: number;
+  price: number;
+}
+
 export interface AppState {
   lang: Lang;
   trialStart: number;
@@ -151,6 +161,9 @@ export interface AppState {
   menuItems: MenuItem[];
   stockLog: StockLogEntry[];
   control: ControlEntry[];
+  fridgeRefs: FridgeItem[];
+  fridgePhotos: string[];
+  fridgeResults: FridgeItem[];
   projects: Project[];
   history: HistoryEntry[];
   geminiKey: string;
