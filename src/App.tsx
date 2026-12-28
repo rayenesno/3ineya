@@ -12,6 +12,8 @@ import { ExpressScreen } from '@/components/ExpressScreen';
 import { FridgeControlScreen } from '@/components/FridgeControlScreen';
 import { SettingsScreen } from '@/components/SettingsScreen';
 import { LockScreen, SecretMenu } from '@/components/LockScreen';
+import { WelcomeScreen, ShopLockBadge, ShopUnlockDialog } from '@/components/WelcomeScreen';
+import { AdminGate, AdminDashboard } from '@/components/AdminScreen';
 import { makeT } from '@/lib/i18n';
 import { isTrialExpired, useApp } from '@/lib/store';
 import { HISTORY_LIMIT } from '@/lib/constants';
@@ -21,16 +23,34 @@ export default function App() {
   const { state, actions } = useApp();
   const [tab, setTab] = useState<Tab>('commerce');
   const [secretOpen, setSecretOpen] = useState(false);
+  const [adminGateOpen, setAdminGateOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [forceLock, setForceLock] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [expressOpen, setExpressOpen] = useState(false);
   const [fridgeOpen, setFridgeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [unlockOpen, setUnlockOpen] = useState(false);
   const t = useMemo(() => makeT(state.lang), [state.lang]);
   const autoExported = useRef(false);
 
   const expired = isTrialExpired(state);
   const locked = (expired || forceLock) && !state.activated;
+  const logoTaps = useRef<{ count: number; timer: number | null }>({ count: 0, timer: null });
+
+  const handleLogoTap = () => {
+    const taps = logoTaps.current;
+    taps.count += 1;
+    if (taps.timer) window.clearTimeout(taps.timer);
+    if (taps.count >= 5) {
+      taps.count = 0;
+      setAdminGateOpen(true);
+      return;
+    }
+    taps.timer = window.setTimeout(() => {
+      taps.count = 0;
+    }, 1500);
+  };
 
   useEffect(() => {
     document.documentElement.lang = state.lang;
@@ -53,7 +73,15 @@ export default function App() {
   if (locked) {
     return (
       <div dir={state.lang === 'ar' ? 'rtl' : 'ltr'}>
-        <LockScreen t={t} actions={actions} />
+        <LockScreen t={t} state={state} actions={actions} />
+      </div>
+    );
+  }
+
+  if (!state.shop) {
+    return (
+      <div dir={state.lang === 'ar' ? 'rtl' : 'ltr'}>
+        <WelcomeScreen t={t} lang={state.lang} actions={actions} />
       </div>
     );
   }
@@ -71,7 +99,7 @@ export default function App() {
         trialStart={state.trialStart}
         expired={expired}
         onToggleLang={() => actions.setLang(state.lang === 'fr' ? 'ar' : 'fr')}
-        onLogoTap={() => setSecretOpen(true)}
+        onLogoTap={handleLogoTap}
         onTestLock={() => setForceLock(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -196,6 +224,20 @@ export default function App() {
         actions={actions}
         onLoadDemo={() => actions.loadDemo()}
       />
+      <ShopUnlockDialog t={t} open={unlockOpen} onClose={() => setUnlockOpen(false)} actions={actions} />
+      <AdminGate
+        t={t}
+        open={adminGateOpen}
+        onClose={() => setAdminGateOpen(false)}
+        onUnlocked={() => {
+          setAdminGateOpen(false);
+          setAdminOpen(true);
+        }}
+        state={state}
+      />
+      {adminOpen && (
+        <AdminDashboard t={t} lang={state.lang} state={state} actions={actions} onClose={() => setAdminOpen(false)} />
+      )}
     </div>
   );
 }

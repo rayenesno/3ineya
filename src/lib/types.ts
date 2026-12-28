@@ -186,7 +186,21 @@ export interface FridgeItem {
   price: number;
 }
 
+export interface AdminClient {
+  id: string;
+  localId: string;
+  name: string;
+  phone: string;
+  offer: 'm3' | 'm6' | 'y1';
+  amount: number;
+  code: string;
+  activatedAt: number;
+  expiresAt: number;
+}
+
 export interface AppState {
+  adminMasterCode: string;
+  adminClients: AdminClient[];
   lang: Lang;
   trialStart: number;
   activated: boolean;

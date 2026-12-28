@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type {
   AppState,
+  AdminClient,
   Client,
   ControlBox,
   ControlEntry,
@@ -23,9 +24,37 @@ import type {
   SupplierPrice,
   Totals,
 } from './types';
-import { TRIAL_MS, MASTER_CODE, HISTORY_LIMIT, DEFAULT_GEMINI_KEY } from './constants';
+import { TRIAL_MS, HISTORY_LIMIT, DEFAULT_GEMINI_KEY, DEFAULT_MASTER_CODE } from './constants';
 
 const STORAGE_KEY = '3ineya_state_v3';
+
+export function localId(shop: { name: string; city: string }): string {
+  const base = shop.name.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'LOCAL';
+  let hash = 0;
+  const s = (shop.name + '|' + shop.city).trim().toUpperCase();
+  for (let i = 0; i < s.length; i++) {
+    hash = (hash * 31 + s.charCodeAt(i)) % 100000;
+  }
+  return `${base}-${String(hash).padStart(5, '0')}`;
+}
+
+// Deterministic activation code bound to a local ID and an offer duration.
+export function activationCode(localIdStr: string, offer: 'm3' | 'm6' | 'y1', master: string): string {
+  const days = offer === 'm3' ? 90 : offer === 'y1' ? 365 : 180;
+  let h = 7;
+  const seed = localIdStr.trim().toUpperCase() + '#' + days + '#' + master.trim().toUpperCase();
+  for (let i = 0; i < seed.length; i++) h = (h * 33 + seed.charCodeAt(i)) >>> 0;
+  const raw = h.toString(36).toUpperCase().padStart(6, '0').slice(-6);
+  return `3IN-${raw}-${days}`;
+}
+
+export function offerDays(offer: 'm3' | 'm6' | 'y1'): number {
+  return offer === 'm3' ? 90 : offer === 'm6' ? 180 : 365;
+}
+
+export function offerAmount(offer: 'm3' | 'm6' | 'y1'): number {
+  return offer === 'm3' ? 195 : offer === 'm6' ? 390 : 780;
+}
 
 export function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -36,6 +65,9 @@ function defaultState(): AppState {
     lang: 'fr',
     trialStart: Date.now(),
     activated: false,
+    adminMasterCode: DEFAULT_MASTER_CODE,
+    adminClients: [],
+    adminExpiresAt: 0,
     shop: null,
     vitrine: { t0: [], t1: [], t0At: null, t1At: null },
     stockRoom: { t0: [], t1: [], t0At: null, t1At: null },
@@ -169,6 +201,7 @@ export function portionsLeft(item: StockItem): number {
 }
 
 export function isTrialExpired(state: AppState): boolean {
+  if (state.activated && state.adminExpiresAt > 0 && Date.now() > state.adminExpiresAt) return true;
   return !state.activated && Date.now() - state.trialStart >= TRIAL_MS;
 }
 
@@ -187,8 +220,29 @@ export function useApp() {
     () => ({
       setLang: (lang: Lang) => setState((s) => ({ ...s, lang })),
       activate: (code: string): boolean => {
-        const ok = code.trim().toUpperCase() === MASTER_CODE;
-        if (ok) setState((s) => ({ ...s, activated: true }));
+        const c = code.trim().toUpperCase();
+        let ok = false;
+        setState((s) => {
+          if (c === s.adminMasterCode.trim().toUpperCase()) {
+            ok = true;
+            return { ...s, activated: true };
+          }
+          if (s.shop) {
+            const lid = localId(s.shop);
+            for (const offer of ['m3', 'm6', 'y1'] as const) {
+              if (activationCode(lid, offer, s.adminMasterCode) === c) {
+                ok = true;
+                const days = offerDays(offer);
+                return {
+                  ...s,
+                  activated: true,
+                  adminExpiresAt: Date.now() + days * 24 * 60 * 60 * 1000,
+                };
+              }
+            }
+          }
+          return s;
+        });
         return ok;
       },
       resetAll: () => {
@@ -208,12 +262,24 @@ export function useApp() {
       // ---- Shop (verrouillé après création) ----
       setupShop: (shop: Shop) => setState((s) => ({ ...s, shop })),
       unlockShopEdit: (code: string): boolean => {
-        if (code.trim().toUpperCase() === MASTER_CODE) {
-          setState((s) => ({ ...s, shop: null }));
-          return true;
-        }
-        return false;
+        let ok = false;
+        setState((s) => {
+          if (code.trim().toUpperCase() === s.adminMasterCode.trim().toUpperCase()) {
+            ok = true;
+            return { ...s, shop: null };
+          }
+          return s;
+        });
+        return ok;
       },
+
+      // ---- Espace Fondateur (admin) ----
+      setAdminMasterCode: (code: string) =>
+        setState((s) => ({ ...s, adminMasterCode: code.trim().toUpperCase() })),
+      addAdminClient: (c: Omit<AdminClient, 'id'>) =>
+        setState((s) => ({ ...s, adminClients: [...s.adminClients, { ...c, id: uid() }] })),
+      deleteAdminClient: (id: string) =>
+        setState((s) => ({ ...s, adminClients: s.adminClients.filter((c) => c.id !== id) })),
 
       // ---- Modules Vitrine & Stock (T0 / T1 / Final) ----
       saveModuleT0: (module: 'vitrine' | 'stockRoom', rows: CountRow[]) =>
