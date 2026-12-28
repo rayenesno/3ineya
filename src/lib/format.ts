@@ -1,11 +1,26 @@
-import type { Lang } from './types';
+import type { Currency, Lang } from './types';
 
-export function money(n: number, lang: Lang = 'fr'): string {
+const CUR: Record<Currency, { fr: string; ar: string; en: string }> = {
+  DT: { fr: 'DT', ar: 'د.ت', en: 'DT' },
+  EUR: { fr: '€', ar: '€', en: '€' },
+  USD: { fr: '
+, ar: '
+, en: '
+ },
+  MAD: { fr: 'MAD', ar: 'د.م', en: 'MAD' },
+  DZD: { fr: 'DZD', ar: 'د.ج', en: 'DZD' },
+};
+
+export function currencyLabel(c: Currency, lang: Lang): string {
+  return CUR[c][lang] ?? c;
+}
+
+export function money(n: number, lang: Lang = 'fr', currency: Currency = 'DT'): string {
   const v = (Math.round(n * 1000) / 1000).toLocaleString('fr-FR', {
     minimumFractionDigits: 3,
     maximumFractionDigits: 3,
   });
-  return `${v} ${lang === 'ar' ? 'د.ت' : 'DT'}`;
+  return `${v} ${currencyLabel(currency, lang)}`;
 }
 
 export function fmtRemaining(ms: number, lang: Lang): string {

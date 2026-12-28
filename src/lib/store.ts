@@ -4,6 +4,8 @@ import type {
   Client,
   ControlBox,
   ControlEntry,
+  CountRow,
+  DayGain,
   Employee,
   FixedCharges,
   FridgeItem,
@@ -14,8 +16,11 @@ import type {
   Movement,
   Project,
   ScanRow,
+  Shop,
   StockItem,
   StockLogStatus,
+  StockModule,
+  SupplierPrice,
   Totals,
 } from './types';
 import { TRIAL_MS, MASTER_CODE, HISTORY_LIMIT, DEFAULT_GEMINI_KEY } from './constants';
@@ -31,6 +36,11 @@ function defaultState(): AppState {
     lang: 'fr',
     trialStart: Date.now(),
     activated: false,
+    shop: null,
+    vitrine: { t0: [], t1: [], t0At: null, t1At: null },
+    stockRoom: { t0: [], t1: [], t0At: null, t1At: null },
+    supplierPrices: [],
+    dayGains: [],
     fixedCharges: { employees: 0, salaries: 0, rent: 0, steg: 0, sonede: 0 },
     movements: [],
     employees: [],
@@ -194,6 +204,95 @@ export function useApp() {
       clearHistory: () => setState((s) => ({ ...s, history: [] })),
       setGeminiKey: (geminiKey: string) => setState((s) => ({ ...s, geminiKey })),
       dismissReminder: (key: string) => setState((s) => ({ ...s, dismissed: [...s.dismissed, key] })),
+
+      // ---- Shop (verrouillé après création) ----
+      setupShop: (shop: Shop) => setState((s) => ({ ...s, shop })),
+      unlockShopEdit: (code: string): boolean => {
+        if (code.trim().toUpperCase() === MASTER_CODE) {
+          setState((s) => ({ ...s, shop: null }));
+          return true;
+        }
+        return false;
+      },
+
+      // ---- Modules Vitrine & Stock (T0 / T1 / Final) ----
+      saveModuleT0: (module: 'vitrine' | 'stockRoom', rows: CountRow[]) =>
+        setState((s) => ({
+          ...s,
+          [module]: { ...s[module], t0: rows, t0At: Date.now() },
+          history: [...s.history, entry('photoOk', `${module} T0: ${rows.length} lignes`)],
+        })),
+      saveModuleT1: (module: 'vitrine' | 'stockRoom', rows: CountRow[]) =>
+        setState((s) => ({
+          ...s,
+          [module]: { ...s[module], t1: rows, t1At: Date.now() },
+          history: [...s.history, entry('photoOk', `${module} T1: ${rows.length} lignes`)],
+        })),
+      promoteT1ToT0: (module: 'vitrine' | 'stockRoom') =>
+        setState((s) => ({
+          ...s,
+          [module]: { t0: s[module].t1, t1: [], t0At: s[module].t1At, t1At: null },
+          history: [...s.history, entry('photoOk', `${module}: T1 -> nouveau T0`)],
+        })),
+      applyArrival: (module: 'stockRoom', additions: CountRow[]) =>
+        setState((s) => {
+          const merged = [...s.stockRoom.t0];
+          for (const a of additions) {
+            const idx = merged.findIndex((r) => r.name.toLowerCase() === a.name.toLowerCase());
+            if (idx >= 0)
+              merged[idx] = {
+                ...merged[idx],
+                qty: merged[idx].qty + a.qty,
+                price: a.price > 0 ? a.price : merged[idx].price,
+              };
+            else merged.push({ ...a, id: uid() });
+          }
+          return {
+            ...s,
+            stockRoom: { ...s.stockRoom, t0: merged, t0At: Date.now() },
+            history: [...s.history, entry('stockMove', `Arrivée fournisseur: ${additions.length} lignes`)],
+          };
+        }),
+      applyCasse: (module: 'vitrine' | 'stockRoom', rowId: string, qty: number) =>
+        setState((s) => ({
+          ...s,
+          [module]: {
+            ...s[module],
+            t0: s[module].t0.map((r) => (r.id === rowId ? { ...r, qty: Math.max(0, r.qty - qty) } : r)),
+          },
+          history: [...s.history, entry('stockMove', `Casse ${module}: -${qty}`)],
+        })),
+
+      // ---- Gain net & fournisseur ----
+      rememberSupplierPrice: (name: string, price: number) =>
+        setState((s) => ({
+          ...s,
+          supplierPrices: [
+            ...s.supplierPrices.filter((p) => p.name.toLowerCase() !== name.toLowerCase()),
+            { name, price },
+          ],
+        })),
+      saveDayGain: (date: string, gain: number, expenses: number) =>
+        setState((s) => ({
+          ...s,
+          dayGains: [
+            ...s.dayGains.filter((g) => g.date !== date),
+            { id: uid(), date, gain, expenses },
+          ],
+        })),
+
+      // ---- Sauvegarde / restauration ----
+      exportBackup: (): string => JSON.stringify(state),
+      importBackup: (raw: string): boolean => {
+        try {
+          const parsed = JSON.parse(raw) as AppState;
+          if (!parsed || typeof parsed !== 'object' || !('movements' in parsed)) return false;
+          setState({ ...defaultState(), ...parsed });
+          return true;
+        } catch {
+          return false;
+        }
+      },
 
       // ---- Movements (all editable / deletable) ----
       addMovement: (m: Omit<Movement, 'id' | 'ts'>) =>

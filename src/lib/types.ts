@@ -1,4 +1,41 @@
-export type Lang = 'fr' | 'ar';
+export type Lang = 'fr' | 'ar' | 'en';
+
+export type Activity = 'shop' | 'bakery' | 'cafe' | 'boutique';
+
+export type Currency = 'DT' | 'EUR' | 'USD' | 'MAD' | 'DZD';
+
+export interface Shop {
+  name: string;
+  city: string;
+  activity: Activity;
+  currency: Currency;
+}
+
+export interface CountRow {
+  id: string;
+  name: string;
+  qty: number;
+  price: number;
+}
+
+export interface StockModule {
+  t0: CountRow[];
+  t1: CountRow[];
+  t0At: number | null;
+  t1At: number | null;
+}
+
+export interface SupplierPrice {
+  name: string;
+  price: number;
+}
+
+export interface DayGain {
+  id: string;
+  date: string;
+  gain: number;
+  expenses: number;
+}
 
 export type MovementKind =
   | 'sale'
@@ -153,6 +190,11 @@ export interface AppState {
   lang: Lang;
   trialStart: number;
   activated: boolean;
+  shop: Shop | null;
+  vitrine: StockModule;
+  stockRoom: StockModule;
+  supplierPrices: SupplierPrice[];
+  dayGains: DayGain[];
   fixedCharges: FixedCharges;
   movements: Movement[];
   employees: Employee[];

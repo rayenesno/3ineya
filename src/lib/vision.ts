@@ -165,6 +165,7 @@ export async function analyzeFridge(
               properties: {
                 name: { type: 'STRING' },
                 qty: { type: 'NUMBER' },
+                price: { type: 'NUMBER' },
               },
               required: ['name', 'qty'],
             },
@@ -179,4 +180,83 @@ export async function analyzeFridge(
   };
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '[]';
   return JSON.parse(text) as ScanRow[];
+}
+
+// Rafale multi-photos : classe les articles visibles avec quantités et prix de vente éventuel.
+// `knownNames` : catalogue déjà enregistré dans ce local ; `activity` : domaine du commerce.
+// Répond soit avec les articles classés, soit avec `otherEstablishment: true` si la photo
+// provient visiblement d'un autre établissement (autre enseigne, autre domaine).
+export interface BurstResult {
+  rows: ScanRow[];
+  otherEstablishment: boolean;
+}
+
+export async function analyzeBurst(
+  photos: string[],
+  activity: string,
+  knownNames: string[],
+  savedKey: string,
+): Promise<BurstResult> {
+  const apiKey = effectiveKey(savedKey);
+  if (!apiKey || photos.length === 0) return { rows: [], otherEstablishment: false };
+
+  const prompt = [
+    `Tu vérifies des photos prises DANS un commerce de type « ${activity} ».`,
+    knownNames.length > 0
+      ? `Catalogue déjà enregistré dans CE local : ${knownNames.slice(0, 60).join(', ')}.`
+      : 'Aucun catalogue enregistré pour le moment.',
+    'Classe tous les produits visibles (nom, quantité totale toutes photos confondues, prix de vente lu sur étiquette si visible sinon 0).',
+    'Des articles NOUVEAUX mais cohérents avec ce type de commerce sont autorisés (ex: un nouveau jus dans un café).',
+    `En revanche, si les photos montrent une ENSEIGNE avec un autre nom, un menu/tarif totalement différent du catalogue, ou des produits d'un AUTRE domaine d'activité, réponds autreEtablissement = true.`,
+    'Réponds en JSON.',
+  ].join('\n');
+
+  const parts: unknown[] = [{ text: prompt }];
+  for (const p of photos) {
+    parts.push({ inline_data: { mime_type: 'image/jpeg', data: p.split(',')[1] ?? '' } });
+  }
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              autreEtablissement: { type: 'BOOLEAN' },
+              articles: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    name: { type: 'STRING' },
+                    qty: { type: 'NUMBER' },
+                    price: { type: 'NUMBER' },
+                  },
+                  required: ['name', 'qty'],
+                },
+              },
+            },
+            required: ['autreEtablissement', 'articles'],
+          },
+        },
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`Gemini ${res.status}`);
+  const json = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+  };
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
+  const parsed = JSON.parse(text) as { autreEtablissement?: boolean; articles?: ScanRow[] };
+  return {
+    rows: parsed.articles ?? [],
+    otherEstablishment: parsed.autreEtablissement === true,
+  };
 }
