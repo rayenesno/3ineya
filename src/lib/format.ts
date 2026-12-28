@@ -3,10 +3,7 @@ import type { Currency, Lang } from './types';
 const CUR: Record<Currency, { fr: string; ar: string; en: string }> = {
   DT: { fr: 'DT', ar: 'د.ت', en: 'DT' },
   EUR: { fr: '€', ar: '€', en: '€' },
-  USD: { fr: '
-, ar: '
-, en: '
- },
+  USD: { fr: '$', ar: '$', en: '$' },
   MAD: { fr: 'MAD', ar: 'د.م', en: 'MAD' },
   DZD: { fr: 'DZD', ar: 'د.ج', en: 'DZD' },
 };
